@@ -163,7 +163,9 @@ def fetch(identifier, dest):
     except Stop as exc:
         if str(exc) != 'no_public_mp4' or not state['script_tags']:
             raise
-        source = rendered_source(url)
+        # A non-embeddable video may have a public watch page. Check its
+        # own player once. Never use an alternate URL after a denial.
+        source = rendered_source('https://vkvideo.ru/video' + identifier)
     return read(source,'media',MAX_BYTES,dest)
 
 
@@ -186,16 +188,20 @@ def rendered_source(url):
     with webdriver.Chrome(options=opts, service=Service(driver)) as browser:
         browser.set_page_load_timeout(30)
         browser.get(url)
-        time.sleep(6)
+        time.sleep(10)
         words = browser.find_element(By.TAG_NAME,'body').text.lower()
         videos = browser.find_elements(By.CSS_SELECTOR,'video,video source')
         verification = bool(re.search('captcha|verify|human|robot|провер|капч|подтверд|робот',words))
-        denied = bool(re.search('unavailable|not available|denied|sign in|войти|регион|недоступ|огранич|запре|ошиб',words))
+        denied = bool(re.search('unavailable|not available|denied|sign in to watch|войдите, чтобы|регион|недоступ|огранич|запре|ошиб',words))
+        elements = [el for el in videos if el.is_displayed()]
         print(json.dumps(dict(stage='render',videos=len(videos),verification=verification,
-                              denied=denied,words=len(words.split()))),flush=True)
+                              denied=denied,words=len(words.split()),visible=len(elements),
+                              blobs=sum((el.get_dom_attribute('src') or '').startswith('blob:') for el in elements))),flush=True)
         if verification or denied:
             raise Stop('public_playback_unavailable')
-        for el in videos:
+        if len(elements) != 1 or urlsplit(browser.current_url).path != urlsplit(url).path:
+            raise Stop('no_unique_public_player')
+        for el in elements:
             src = el.get_dom_attribute('src')
             if src and src.startswith('https://') and urlsplit(src).path.lower().endswith('.mp4'):
                 check_target(src)
