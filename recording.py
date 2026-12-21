@@ -202,8 +202,8 @@ def fetch(identifier, dest):
 def rendered_source(url):
     """Test a JS-only player using the stock browser on the CI runner.
 
-    Only standard public source elements are accepted. No browser cookies,
-    stream interception, scripted interaction or authentication is used.
+    Only standard public source elements are accepted. No session export,
+    stream interception or authentication is used.
     """
     from selenium import webdriver
     from selenium.webdriver.chrome.service import Service
@@ -218,22 +218,32 @@ def rendered_source(url):
     with webdriver.Chrome(options=opts, service=Service(driver)) as browser:
         browser.set_page_load_timeout(30)
         browser.get(url)
-        time.sleep(10)
-        words = browser.find_element(By.TAG_NAME,'body').text.lower()
-        videos = browser.find_elements(By.CSS_SELECTOR,'video,video source')
-        verification = bool(re.search('captcha|verify|human|robot|провер|капч|подтверд|робот',words))
-        denied = bool(re.search('unavailable|not available|denied|sign in to watch|войдите, чтобы|регион|недоступ|огранич|запре|ошиб',words))
-        elements = [el for el in videos if el.is_displayed()]
-        print(json.dumps(dict(stage='render',videos=len(videos),verification=verification,
-                              denied=denied,words=len(words.split()),visible=len(elements),
-                              blobs=sum((el.get_dom_attribute('src') or '').startswith('blob:') for el in elements))),flush=True)
-        if verification or denied:
-            raise Stop('public_playback_unavailable')
+        for attempt in range(2):
+            time.sleep(10)
+            words = browser.find_element(By.TAG_NAME,'body').text.lower()
+            videos = browser.find_elements(By.CSS_SELECTOR,'video')
+            verification = bool(re.search('captcha|verify|human|robot|провер|капч|подтверд|робот',words))
+            denied = bool(re.search('unavailable|not available|denied|sign in to watch|войдите, чтобы|регион|недоступ|огранич|запре|ошиб|not found|не найден|удал[её]н|access restricted|blocked|forbidden',words))
+            elements = [el for el in videos if el.is_displayed()]
+            correct_page = urlsplit(browser.current_url).path == urlsplit(url).path
+            buttons = browser.find_elements(By.CSS_SELECTOR,'button[aria-label],button[title]')
+            play = [c for c in buttons if (c.get_dom_attribute('aria-label') or c.get_dom_attribute('title') or '').casefold()
+                    in ('play','play video','воспроизвести','воспроизвести видео') and c.is_displayed()]
+            print(json.dumps(dict(stage='render',videos=len(videos),verification=verification,
+                                  denied=denied,words=len(words.split()),visible=len(elements),
+                                  play_buttons=len(play),same_page=correct_page,
+                                  frames=len(browser.find_elements(By.TAG_NAME,'iframe')),
+                                  blobs=sum((el.get_dom_attribute('src') or '').startswith('blob:') for el in elements))),flush=True)
+            if verification or denied:
+                raise Stop('public_playback_unavailable')
+            if elements or attempt or not correct_page or len(play)!=1:
+                break
+            play[0].click()  # Standard, visible player control only.
         if len(elements) != 1 or urlsplit(browser.current_url).path != urlsplit(url).path:
             raise Stop('no_unique_public_player')
         for el in elements:
             src = el.get_dom_attribute('src')
-            if src and src.startswith('https://') and urlsplit(src).path.lower().endswith('.mp4'):
+            if src and src.startswith('https://') and not re.search(r'\.(m3u8|mpd)$',urlsplit(src).path,re.I):
                 check_target(src)
                 return src
     raise Stop('no_public_source_element')
