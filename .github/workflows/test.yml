@@ -1,0 +1,31 @@
+name: Public recording integration test
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency:
+  group: recording-test
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.event.repository.private == false && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OMP_NUM_THREADS: 1
+      OPENBLAS_NUM_THREADS: 1
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          "$RUNNER_TEMP/env/bin/pip" install --disable-pip-version-check --quiet --only-binary=:all: --no-cache-dir numpy==2.2.6 opencv-python-headless==4.12.0.88
+      - name: Offline unit tests
+        run: '"$RUNNER_TEMP/env/bin/python" -m unittest'
+      - name: Verify authorized sample
+        env:
+          BENCHMARK_RECORDING: ${{ secrets.BENCHMARK_RECORDING }}
+          OPENCV_FFMPEG_LOGLEVEL: '-8'
+        run: '"$RUNNER_TEMP/env/bin/python" run.py'

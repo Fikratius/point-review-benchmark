@@ -1,0 +1,11 @@
+*
+!/.gitignore
+!/README.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/test.yml
+!/recording.py
+!/test_recording.py
+!/learn.py
+!/test_learn.py
+!/run.py

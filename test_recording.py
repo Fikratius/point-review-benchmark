@@ -1,0 +1,23 @@
+import unittest
+
+from recording import Stop, widget, check_target, public_media
+
+
+class ReaderTests(unittest.TestCase):
+    def test_public_format(self):
+        for invalid in ('','a/b','1_2&private=1'):
+            with self.assertRaises(Stop):
+                widget(invalid)
+        self.assertIn('oid=-5&id=4',widget('-5_4'))
+        sample = '{"url360":"https://demo.vkvideo.ru/test.mp4"}'
+        self.assertTrue(public_media(sample).endswith('test.mp4'))
+        with self.assertRaises(Stop):
+            public_media('challenge.html '+sample)
+
+    def test_boundaries(self):
+        for url in ('http://vkvideo.ru/v','https://127.0.0.1/v',
+                    'https://vkvideo.ru.example.org/','https://example.org@vkvideo.ru/v'):
+            with self.assertRaises(Stop):
+                check_target(url)
+        with self.assertRaises(Stop):
+            public_media('<html>no media</html>')

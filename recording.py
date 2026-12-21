@@ -1,0 +1,101 @@
+"""Read a public MP4 rendition of an approved recording in a disposable test."""
+import html
+import http.client
+import json
+from pathlib import Path
+import re
+import ssl
+import time
+from urllib.parse import urlsplit, urlencode
+
+MAX_BYTES = 192 * 1024**2
+PAGE_MAX = 3 * 1024**2
+DOMAINS = ('vkvideo.ru', 'vk.com', 'vk.ru', 'vkvideo.net', 'vk-cdn.net',
+           'vk-cdn.ru', 'vkuser.net', 'vkuseraudio.net', 'vkuserlive.net',
+           'vkuser.net', 'userapi.com', 'vk-cdn.com', 'vkusercdn.net',
+           'vkuservideo.net', 'mycdn.me', 'vkcdn.ru', 'vkuservideo.ru')
+
+
+class Stop(Exception):
+    """Only non-sensitive, fixed codes are suitable for CI logs."""
+
+
+def widget(identifier):
+    if not re.fullmatch(r'-?\d{1,15}_\d{1,15}', identifier):
+        raise Stop('missing_or_invalid_identifier')
+    owner, video = identifier.split('_')
+    return 'https://vkvideo.ru/video_ext.php?' + urlencode(dict(oid=owner, id=video))
+
+
+def check_target(url):
+    if not isinstance(url, str) or not re.fullmatch(r'https://[!-~]{1,12000}', url):
+        raise Stop('invalid_url')
+    p = urlsplit(url)
+    host = p.hostname or ''
+    if (p.username is not None or p.password is not None or p.port not in (443,None)
+            or not any(host == d or host.endswith('.' + d) for d in DOMAINS)
+            or not re.fullmatch(r'[a-z0-9.-]+',host) or '\\' in url or p.fragment):
+        raise Stop('unapproved_destination')
+    return host, p.path + ('?' + p.query if p.query else '')
+
+
+def read(url, phase, limit, destination=None):
+    host, target = check_target(url)
+    conn = http.client.HTTPSConnection(host, timeout=30, context=ssl.create_default_context())
+    deadline = time.monotonic() + 180
+    try:
+        conn.request('GET', target, headers={'User-Agent':'PointReviewBenchmark/1.0'})
+        with conn.getresponse() as reply:
+            if reply.status != 200:
+                raise Stop(f'{phase}_http_{reply.status}')
+            size = int(reply.getheader('Content-Length') or 0)
+            if size > limit:
+                raise Stop(phase+'_too_large')
+            if destination is None:
+                page = reply.read(limit+1)
+                if len(page) > limit:
+                    raise Stop('page_limit')
+                return page.decode('utf-8','replace')
+            if not reply.getheader('Content-Type','').split(';')[0] in ('video/mp4','application/octet-stream'):
+                raise Stop('unexpected_content_type')
+            received = 0
+            with Path(destination).open('xb') as f:
+                while True:
+                    if time.monotonic() > deadline:
+                        raise Stop('transfer_timeout')
+                    chunk = reply.read(min(limit+1-received, 2**18))
+                    if not chunk:
+                        break
+                    if not received and chunk[4:8] != b'ftyp':
+                        raise Stop('not_mp4')
+                    received += len(chunk)
+                    if received > limit:
+                        raise Stop('byte_cap')
+                    f.write(chunk)
+            if not received or (size and received != size):
+                raise Stop('incomplete')
+            return received
+    finally:
+        conn.close()
+
+
+def public_media(page):
+    # Only ordinary MP4s provided to the anonymous embedded player. Never
+    # submit forms, execute a challenge or obtain a user session.
+    if re.search(r'captcha|challenge\.html|video_unavailable|access_denied', page, re.I):
+        raise Stop('player_requires_access')
+    options = {}
+    for quality, url in re.findall(r'"url(240|360|480|720)"\s*:\s*("(?:[^"\\]|\\.)*")',page):
+        candidate = html.unescape(json.loads(url))
+        if candidate.startswith('https://') and '.mp4' in urlsplit(candidate).path.lower():
+            options[int(quality)] = candidate
+    for height in (480,360,240,720):
+        if height in options:
+            check_target(options[height])
+            return options[height]
+    raise Stop('no_public_mp4')
+
+
+def fetch(identifier, dest):
+    page = read(widget(identifier),'embed',PAGE_MAX)
+    return read(public_media(page),'media',MAX_BYTES,dest)
