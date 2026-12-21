@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlencode
 
 MAX_BYTES = 192 * 1024**2
 PAGE_MAX = 3 * 1024**2
-DOMAINS = ('vkvideo.ru', 'vk.com', 'vk.ru', 'vkvideo.net', 'vk-cdn.net',
+DOMAINS = ('t.me', 'telesco.pe', 'vkvideo.ru', 'vk.com', 'vk.ru', 'vkvideo.net', 'vk-cdn.net',
            'vk-cdn.ru', 'vkuser.net', 'vkuseraudio.net', 'vkuserlive.net',
            'userapi.com', 'vk-cdn.com', 'vkusercdn.net',
            'vkuservideo.net', 'mycdn.me', 'vkcdn.ru', 'vkuservideo.ru')
@@ -153,7 +153,37 @@ def public_media(page):
     raise Stop('no_public_mp4')
 
 
+class ChannelPost(HTMLParser):
+    """Resolve a single post by its public identifier, never a neighboring message."""
+    def __init__(self, identifier):
+        super().__init__()
+        self.identifier = identifier
+        self.selected = False
+        self.candidates = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if 'data-post' in a:
+            self.selected = a['data-post'] == self.identifier
+        if self.selected and tag in ('video','source') and a.get('src'):
+            self.candidates.append(a['src'])
+
+    def video(self):
+        if len(set(self.candidates)) != 1:
+            raise Stop('missing_or_ambiguous_post')
+        host, _ = check_target(self.candidates[0])
+        if not re.fullmatch(r'cdn[0-9]+\.telesco\.pe',host):
+            raise Stop('unapproved_channel_cdn')
+        return self.candidates[0]
+
+
 def fetch(identifier, dest):
+    match = re.fullmatch(r'([A-Za-z0-9_]{5,32})/([1-9]\d{0,10})',identifier)
+    if match:
+        channel, post = match.groups()
+        doc = ChannelPost(identifier)
+        doc.feed(read(f'https://t.me/s/{channel}?before={int(post)+1}','listing',PAGE_MAX))
+        return read(doc.video(),'content',MAX_BYTES,dest)
     url = widget(identifier)
     page = read(url,'embed',PAGE_MAX)
     state = page_state(page)

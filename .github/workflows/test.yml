@@ -27,5 +27,6 @@ jobs:
       - name: Verify authorized sample
         env:
           BENCHMARK_RECORDING: ${{ secrets.BENCHMARK_RECORDING }}
+          VALIDATION_RECORDING: ${{ secrets.VALIDATION_RECORDING }}
           OPENCV_FFMPEG_LOGLEVEL: '-8'
         run: '"$RUNNER_TEMP/env/bin/python" run.py'

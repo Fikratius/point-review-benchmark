@@ -1,9 +1,20 @@
 import unittest
 
-from recording import Stop, widget, check_target, public_media
+from recording import Stop, widget, check_target, public_media, ChannelPost
 
 
 class ReaderTests(unittest.TestCase):
+    def test_exact_post(self):
+        parser = ChannelPost('example/1')
+        parser.feed('<div data-post="example/2"><video src="https://cdn2.telesco.pe/other"></video></div>')
+        with self.assertRaises(Stop):
+            parser.video()
+        parser.feed('<div data-post="example/1"><video src="https://cdn2.telesco.pe/one"></video></div>')
+        self.assertEqual(parser.video(), 'https://cdn2.telesco.pe/one')
+        parser.feed('<div data-post="example/1"><video src="https://cdn2.telesco.pe/two"></video></div>')
+        with self.assertRaises(Stop):
+            parser.video()
+
     def test_public_format(self):
         for invalid in ('','a/b','1_2&private=1'):
             with self.assertRaises(Stop):

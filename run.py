@@ -1,4 +1,4 @@
-"""End-to-end integration. All sample files are deleted on exit."""
+"""One controlled integration. Fitted coefficients and all media stay ephemeral."""
 import json
 import os
 from pathlib import Path
@@ -7,44 +7,39 @@ import tempfile
 import cv2
 
 from recording import Stop, fetch
+from learn import compare, examples
 
 
 def emit(**message):
     print(json.dumps(message, sort_keys=True, allow_nan=False), flush=True)
 
 
-def check(file):
-    cap = cv2.VideoCapture(str(file))
-    try:
-        if not cap.isOpened():
-            raise Stop('decoder_failed')
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        expected = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-        count = 0
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            count += 1
-            if count > 90000:
-                raise Stop('frame_cap')
-        if count < 30 or abs(expected-count) > 2 or not 1 <= fps <= 120:
-            raise Stop('bad_frame_count')
-        emit(stage='decode',frames=count, fps=round(fps,3))
-    finally:
-        cap.release()
+def inspect(identifier, split, tmp):
+    file = Path(tmp)/(split+'.mp4')
+    size = fetch(identifier,file)
+    emit(stage='transfer',split=split,received_bytes=size)
+    dataset, signatures, stats = examples(file)
+    emit(stage='decode',split=split,**stats)
+    return dataset, signatures
 
 
 def main():
     cv2.setNumThreads(1)
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_OS') != 'Linux':
         raise Stop('ci_required')
-    identifier = os.environ.pop('BENCHMARK_RECORDING','')
+    train_id = os.environ.pop('BENCHMARK_RECORDING','')
+    val_id = os.environ.pop('VALIDATION_RECORDING','')
     with tempfile.TemporaryDirectory() as tmp:
-        file = Path(tmp)/'clip.mp4'
-        size = fetch(identifier,file)
-        emit(stage='transfer',received_bytes=size)
-        check(file)
+        train, a = inspect(train_id,'train',tmp)
+        if not val_id:
+            raise Stop('validation_required')
+        if train_id == val_id:
+            raise Stop('same_source')
+        val, b = inspect(val_id,'validation',tmp)
+        if not a or not b or len(a & b) > .05*min(len(a),len(b)):
+            raise Stop('duplicate_or_invalid_frames')
+        _,result = compare(train,val)
+        emit(stage='comparison',**result)
 
 
 if __name__ == '__main__':
