@@ -21,7 +21,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python3 -m venv "$RUNNER_TEMP/env"
-          "$RUNNER_TEMP/env/bin/pip" install --disable-pip-version-check --quiet --only-binary=:all: --no-cache-dir numpy==2.2.6 opencv-python-headless==4.12.0.88
+          "$RUNNER_TEMP/env/bin/pip" install --disable-pip-version-check --quiet --only-binary=:all: --no-cache-dir numpy==2.2.6 opencv-python-headless==4.12.0.88 selenium==4.30.0
       - name: Offline unit tests
         run: '"$RUNNER_TEMP/env/bin/python" -m unittest'
       - name: Verify authorized sample

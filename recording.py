@@ -154,6 +154,50 @@ def public_media(page):
 
 
 def fetch(identifier, dest):
-    page = read(widget(identifier),'embed',PAGE_MAX)
-    print(json.dumps(dict(stage='player',**page_state(page))),flush=True)
-    return read(public_media(page),'media',MAX_BYTES,dest)
+    url = widget(identifier)
+    page = read(url,'embed',PAGE_MAX)
+    state = page_state(page)
+    print(json.dumps(dict(stage='player',**state)),flush=True)
+    try:
+        source = public_media(page)
+    except Stop as exc:
+        if str(exc) != 'no_public_mp4' or not state['script_tags']:
+            raise
+        source = rendered_source(url)
+    return read(source,'media',MAX_BYTES,dest)
+
+
+def rendered_source(url):
+    """Test a JS-only player using the stock browser on the CI runner.
+
+    Only standard public source elements are accepted. No browser cookies,
+    stream interception, scripted interaction or authentication is used.
+    """
+    from selenium import webdriver
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.common.by import By
+    import shutil
+    driver = shutil.which('chromedriver')
+    if not driver:
+        raise Stop('missing_browser_driver')
+    opts = webdriver.ChromeOptions()
+    opts.add_argument('--headless')
+    opts.add_argument('--mute-audio')
+    with webdriver.Chrome(options=opts, service=Service(driver)) as browser:
+        browser.set_page_load_timeout(30)
+        browser.get(url)
+        time.sleep(6)
+        words = browser.find_element(By.TAG_NAME,'body').text.lower()
+        videos = browser.find_elements(By.CSS_SELECTOR,'video,video source')
+        verification = bool(re.search('captcha|verify|human|robot|провер|капч|подтверд|робот',words))
+        denied = bool(re.search('unavailable|not available|denied|sign in|войти|регион|недоступ|огранич|запре|ошиб',words))
+        print(json.dumps(dict(stage='render',videos=len(videos),verification=verification,
+                              denied=denied,words=len(words.split()))),flush=True)
+        if verification or denied:
+            raise Stop('public_playback_unavailable')
+        for el in videos:
+            src = el.get_dom_attribute('src')
+            if src and src.startswith('https://') and urlsplit(src).path.lower().endswith('.mp4'):
+                check_target(src)
+                return src
+    raise Stop('no_public_source_element')
