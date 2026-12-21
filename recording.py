@@ -12,7 +12,7 @@ MAX_BYTES = 192 * 1024**2
 PAGE_MAX = 3 * 1024**2
 DOMAINS = ('vkvideo.ru', 'vk.com', 'vk.ru', 'vkvideo.net', 'vk-cdn.net',
            'vk-cdn.ru', 'vkuser.net', 'vkuseraudio.net', 'vkuserlive.net',
-           'vkuser.net', 'userapi.com', 'vk-cdn.com', 'vkusercdn.net',
+           'userapi.com', 'vk-cdn.com', 'vkusercdn.net',
            'vkuservideo.net', 'mycdn.me', 'vkcdn.ru', 'vkuservideo.ru')
 
 
@@ -79,15 +79,28 @@ def read(url, phase, limit, destination=None):
         conn.close()
 
 
+def page_state(page):
+    """Distinguish a refusal from generic terms in bundled interface code."""
+    return dict(
+        title_gate=bool(re.search(r'<title[^>]*>[^<]*(?:captcha|подтвердите|проверка|error|ошибка|login|доступ ограничен|недоступно)',page,re.I)),
+        challenge=bool(re.search(r'challenge\.html|<form[^>]*(?:captcha|challenge)|(?:id|class)=["\'][^"\']*captcha', page, re.I)),
+        denied=bool(re.search(r'video_unavailable|access_denied|видео недоступно|доступ к видео ограничен|доступ запрещён|войдите, чтобы',page,re.I)),
+        captcha_word=bool(re.search('captcha',page,re.I)),
+        mp4_fields=len(re.findall(r'"url(?:144|240|360|480|720|1080)"\s*:\s*"https:',page)),
+        public_video_element=bool(re.search(r'<video\b', page, re.I)),
+        page_kib=len(page)//1024)
+
+
 def public_media(page):
     # Only ordinary MP4s provided to the anonymous embedded player. Never
     # submit forms, execute a challenge or obtain a user session.
-    if re.search(r'captcha|challenge\.html|video_unavailable|access_denied', page, re.I):
+    state = page_state(page)
+    if state['challenge'] or state['denied'] or state['title_gate']:
         raise Stop('player_requires_access')
     options = {}
     for quality, url in re.findall(r'"url(240|360|480|720)"\s*:\s*("(?:[^"\\]|\\.)*")',page):
         candidate = html.unescape(json.loads(url))
-        if candidate.startswith('https://') and '.mp4' in urlsplit(candidate).path.lower():
+        if candidate.startswith('https://'):
             options[int(quality)] = candidate
     for height in (480,360,240,720):
         if height in options:
@@ -98,4 +111,5 @@ def public_media(page):
 
 def fetch(identifier, dest):
     page = read(widget(identifier),'embed',PAGE_MAX)
+    print(json.dumps(dict(stage='player',**page_state(page))),flush=True)
     return read(public_media(page),'media',MAX_BYTES,dest)
