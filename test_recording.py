@@ -18,6 +18,9 @@ class ReaderTests(unittest.TestCase):
         self.assertIn('demo.vkvideo.ru', public_media('<script src="captcha-support.js"></script>'+sample))
 
     def test_boundaries(self):
+        with self.assertRaises(Stop):
+            public_media('<h1>Проверка</h1><video src="https://demo.vkvideo.ru/test.mp4">')
+        self.assertIn('demo.vkvideo.ru', public_media('<video src="https://demo.vkvideo.ru/test.mp4">'))
         for url in ('http://vkvideo.ru/v','https://127.0.0.1/v',
                     'https://vkvideo.ru.example.org/','https://example.org@vkvideo.ru/v'):
             with self.assertRaises(Stop):

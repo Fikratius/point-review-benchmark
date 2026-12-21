@@ -1,5 +1,6 @@
 """Read a public MP4 rendition of an approved recording in a disposable test."""
 import html
+from html.parser import HTMLParser
 import http.client
 import json
 from pathlib import Path
@@ -55,7 +56,7 @@ def read(url, phase, limit, destination=None):
                 page = reply.read(limit+1)
                 if len(page) > limit:
                     raise Stop('page_limit')
-                return page.decode('utf-8','replace')
+                return page.decode(reply.headers.get_content_charset() or 'utf-8','replace')
             if not reply.getheader('Content-Type','').split(';')[0] in ('video/mp4','application/octet-stream'):
                 raise Stop('unexpected_content_type')
             received = 0
@@ -79,9 +80,48 @@ def read(url, phase, limit, destination=None):
         conn.close()
 
 
+class PublicDocument(HTMLParser):
+    """Inspect standard media declarations and error categories. Never log page text."""
+    def __init__(self, page):
+        super().__init__()
+        self.videos = []
+        self.text = []
+        self.active = True
+        self.scripts = 0
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ('script','style'):
+            self.scripts += int(tag=='script')
+            self.active = False
+        if tag in ('video','source') and a.get('src'):
+            self.videos.append(a['src'])
+        if tag=='meta' and a.get('property') in ('og:video','og:video:url','og:video:secure_url'):
+            self.videos.append(a.get('content') or '')
+
+    def handle_endtag(self, tag):
+        if tag in ('script','style'):
+            self.active = True
+
+    def handle_data(self, text):
+        if self.active:
+            self.text.append(text.strip())
+
+
 def page_state(page):
     """Distinguish a refusal from generic terms in bundled interface code."""
+    doc = PublicDocument(page)
+    words = ' '.join(doc.text).lower()
     return dict(
+        requires_javascript=bool(re.search('javascript|enable js',words)),
+        player_error=bool(re.search('недоступ|огранич|запре|удал[её]н|ошиб|не найден|not available|unavailable|cannot|error|deleted|disabled',words)),
+        login=bool(re.search('авториз|войдите|войти|log in|sign in|restrict|access denied',words)),
+        verification=bool(re.search('подтверд|провер|капч|робот|captcha|human|verify|robot',words)),
+        html_sources=len(doc.videos), script_tags=doc.scripts, visible_words=len(words.split()),
+        mp4_mentioned='.mp4' in page, hls_mentioned='.m3u8' in page,
+        embed_configuration=bool(re.search(r'playerParams|player_params|videoParams',page)),
+        stream_fields=len(re.findall(r'(?:url(?:144|240|360|480|720|1080)|contentUrl)',page)),
         title_gate=bool(re.search(r'<title[^>]*>[^<]*(?:captcha|подтвердите|проверка|error|ошибка|login|доступ ограничен|недоступно)',page,re.I)),
         challenge=bool(re.search(r'challenge\.html|<form[^>]*(?:captcha|challenge)|(?:id|class)=["\'][^"\']*captcha', page, re.I)),
         denied=bool(re.search(r'video_unavailable|access_denied|видео недоступно|доступ к видео ограничен|доступ запрещён|войдите, чтобы',page,re.I)),
@@ -95,10 +135,14 @@ def public_media(page):
     # Only ordinary MP4s provided to the anonymous embedded player. Never
     # submit forms, execute a challenge or obtain a user session.
     state = page_state(page)
-    if state['challenge'] or state['denied'] or state['title_gate']:
+    if any(state[k] for k in ('challenge','denied','title_gate','player_error','login','verification')):
         raise Stop('player_requires_access')
     options = {}
-    for quality, url in re.findall(r'"url(240|360|480|720)"\s*:\s*("(?:[^"\\]|\\.)*")',page):
+    for candidate in PublicDocument(page).videos:
+        if candidate.startswith('https://') and urlsplit(candidate).path.lower().endswith('.mp4'):
+            check_target(candidate)
+            return candidate
+    for quality, url in re.findall(r'"url(240|360|480|720)"\s*:\s*("(?:[^"\\]|\\.)*")',html.unescape(page)):
         candidate = html.unescape(json.loads(url))
         if candidate.startswith('https://'):
             options[int(quality)] = candidate
