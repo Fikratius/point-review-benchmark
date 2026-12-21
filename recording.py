@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import ssl
 import time
-from urllib.parse import urlsplit, urlencode
+from urllib.parse import urlsplit, urlencode, urljoin, parse_qs
 
 MAX_BYTES = 192 * 1024**2
 PAGE_MAX = 3 * 1024**2
@@ -40,6 +40,21 @@ def check_target(url):
     return host, p.path + ('?' + p.query if p.query else '')
 
 
+def canonical_redirect(source, location):
+    """Only an official HTTPS embed for the same recording. No login or gate URLs."""
+    target = urljoin(source,location)
+    check_target(target)
+    original, new = urlsplit(source), urlsplit(target)
+    old_pair, next_pair = parse_qs(original.query), parse_qs(new.query)
+    if (new.hostname not in ('vkvideo.ru','vk.com','vk.ru')
+            or new.path != '/video_ext.php' or original.path != new.path
+            or not {'oid','id'} <= old_pair.keys()
+            or any(next_pair.get(k) != old_pair[k] for k in ('oid','id'))
+            or not set(next_pair) <= {'oid','id','hd','autoplay','js_api'}):
+        raise Stop('noncanonical_redirect')
+    return target
+
+
 def read(url, phase, limit, destination=None):
     host, target = check_target(url)
     conn = http.client.HTTPSConnection(host, timeout=30, context=ssl.create_default_context())
@@ -47,6 +62,11 @@ def read(url, phase, limit, destination=None):
     try:
         conn.request('GET', target, headers={'User-Agent':'PointReviewBenchmark/1.0'})
         with conn.getresponse() as reply:
+            if phase == 'embed' and reply.status in (301,302,307,308):
+                location = reply.getheader('Location','')
+                if re.search('captcha|challenge|login|authcheck',location,re.I):
+                    raise Stop('player_requires_access')
+                return read(canonical_redirect(url,location),'canonical',limit)
             if reply.status != 200:
                 raise Stop(f'{phase}_http_{reply.status}')
             size = int(reply.getheader('Content-Length') or 0)

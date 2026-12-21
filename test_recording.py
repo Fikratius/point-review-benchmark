@@ -1,9 +1,17 @@
 import unittest
 
-from recording import Stop, widget, check_target, public_media, ChannelPost
+from recording import Stop, widget, check_target, public_media, ChannelPost, canonical_redirect
 
 
 class ReaderTests(unittest.TestCase):
+    def test_only_same_recording_can_redirect(self):
+        url=widget('-5_4')
+        self.assertIn('vk.ru',canonical_redirect(url,url.replace('vkvideo.ru','vk.ru')))
+        for invalid in ['https://vk.ru/login','/challenge.html',widget('-5_3'),
+                        'https://other.invalid/video_ext.php?oid=-5&id=4',url+'&next=other']:
+            with self.assertRaises(Stop):
+                canonical_redirect(url,invalid)
+
     def test_exact_post(self):
         parser = ChannelPost('example/1')
         parser.feed('<div data-post="example/2"><video src="https://cdn2.telesco.pe/other"></video></div>')
